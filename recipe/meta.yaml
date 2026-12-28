@@ -1,5 +1,5 @@
 {% set name = "filewise" %}
-{% set version = "3.15.5" %}
+{% set version = "3.16.0" %}
 
 package:
   name: {{ name|lower }}

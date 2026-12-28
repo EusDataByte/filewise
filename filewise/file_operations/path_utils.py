@@ -422,7 +422,185 @@ def find_items(search_path: str,
         return _unique_sorted(dirs)
     else:
         raise ValueError("Invalid task. Use 'extensions' or 'directories'.")
-        
+
+
+# Content search #
+#~~~~~~~~~~~~~~~~#
+
+def _normalise_exclude_dirs(dirs_to_exclude: str | list | None) -> list:
+    """
+    Flatten ``dirs_to_exclude`` to a list of directory name fragments.
+
+    Parameters
+    ----------
+    dirs_to_exclude : str | list | None
+        Directory or list of directories to exclude from the search.
+
+    Returns
+    -------
+    list
+        Directory fragments to exclude. An empty list means no exclusion.
+    """
+    if dirs_to_exclude is None:
+        return []
+    if isinstance(dirs_to_exclude, str):
+        return [dirs_to_exclude]
+    if isinstance(dirs_to_exclude, list):
+        return flatten_list(dirs_to_exclude)
+    return []
+
+
+def _is_binary_file(path: str, nbytes: int = 8192) -> bool:
+    """
+    Return True when the start of a file contains a NUL byte.
+
+    Parameters
+    ----------
+    path : str
+        File path to inspect.
+    nbytes : int, optional
+        Number of leading bytes to read. Defaults to 8192.
+
+    Returns
+    -------
+    bool
+        True if the file looks binary or cannot be read.
+    """
+    try:
+        with open(path, "rb") as file_obj:
+            chunk = file_obj.read(nbytes)
+    except OSError:
+        return True
+    return b"\0" in chunk
+
+
+def grep_files(pattern: str,
+               search_path: str,
+               regex: bool = False,
+               case_sensitive: bool = True,
+               top_only: bool = False,
+               dirs_to_exclude: str | list | None = None,
+               file_patterns: str | list | None = None,
+               match_type: str = "ext",
+               files_only: bool = False,
+               encoding: str = "utf-8") -> list:
+    """
+    Search file contents under a directory for a literal string or a regex.
+
+    Parameters
+    ----------
+    pattern : str
+        Literal text, or a regular expression when ``regex`` is True.
+    search_path : str
+        Directory path to search within.
+    regex : bool, optional
+        If True, treat ``pattern`` as a regular expression. Defaults to False.
+    case_sensitive : bool, optional
+        Whether content matching is case-sensitive. Defaults to True.
+        When ``file_patterns`` is given, the same flag is passed to `find_files`.
+    top_only : bool, optional
+        If True, only search files in the top directory. Defaults to False.
+    dirs_to_exclude : str | list | None, optional
+        Directory or list of directories to exclude from the search.
+        Defaults to None.
+    file_patterns : str | list | None, optional
+        Optional file-name filters passed to `find_files`. Defaults to None,
+        which searches every readable text file under ``search_path``.
+    match_type : str, optional
+        Match type forwarded to `find_files` when ``file_patterns`` is given.
+        Defaults to "ext".
+    files_only : bool, optional
+        If True, return unique matching file paths. Defaults to False, which
+        returns one dictionary per matching line.
+    encoding : str, optional
+        Text encoding used to read files. Defaults to "utf-8".
+
+    Returns
+    -------
+    list
+        Matching file paths when ``files_only`` is True. Otherwise a list of
+        dictionaries with keys ``path``, ``line_number``, and ``line``,
+        sorted by path and then by line number.
+
+    Raises
+    ------
+    ValueError
+        If ``pattern`` is empty, if ``regex`` is True and the pattern is invalid,
+        or if `find_files` receives an invalid ``match_type``.
+    """
+    if not isinstance(pattern, str) or pattern == "":
+        raise ValueError("pattern must be a non-empty string.")
+
+    compiled = None
+    if regex:
+        flags = 0 if case_sensitive else re.IGNORECASE
+        try:
+            compiled = re.compile(pattern, flags)
+        except re.error as err:
+            raise ValueError(f"Invalid regex pattern {pattern!r}: {err}") from err
+
+    if file_patterns is None:
+        if top_only:
+            items = _fetch_path_items(search_path, glob_bool=False)
+        else:
+            items = _fetch_path_items(search_path)
+        exclude_dirs = _normalise_exclude_dirs(dirs_to_exclude)
+        if exclude_dirs:
+            items = [item for item in items if not any(excluded in item for excluded in exclude_dirs)]
+        files = [item for item in items if os.path.isfile(item)]
+    else:
+        files = find_files(
+            file_patterns,
+            search_path,
+            match_type=match_type,
+            top_only=top_only,
+            dirs_to_exclude=dirs_to_exclude,
+            case_sensitive=case_sensitive,
+        )
+
+    if regex:
+        def _line_matches(line: str) -> bool:
+            return compiled.search(line) is not None
+    elif case_sensitive:
+        def _line_matches(line: str) -> bool:
+            return pattern in line
+    else:
+        pattern_cmp = pattern.lower()
+
+        def _line_matches(line: str) -> bool:
+            return pattern_cmp in line.lower()
+
+    matches = []
+    matching_files = []
+
+    for file_path in files:
+        if _is_binary_file(file_path):
+            continue
+
+        file_hits = []
+        try:
+            with open(file_path, "r", encoding=encoding) as file_obj:
+                for line_number, raw_line in enumerate(file_obj, start=1):
+                    line = raw_line.rstrip("\n\r")
+                    if _line_matches(line):
+                        file_hits.append({
+                            "path": file_path,
+                            "line_number": line_number,
+                            "line": line,
+                        })
+        except (OSError, UnicodeDecodeError):
+            continue
+
+        if file_hits:
+            matching_files.append(file_path)
+            matches.extend(file_hits)
+
+    if files_only:
+        return _unique_sorted(matching_files)
+
+    return sorted(matches, key=lambda item: (item["path"], item["line_number"]))
+
+
 #--------------------------#
 # Parameters and constants #
 #--------------------------#

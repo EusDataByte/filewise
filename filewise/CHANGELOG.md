@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [3.16.0] - 2026-12-28
+
+### Added (3.16.0)
+
+#### **File operations** (adding; 3.16.0)
+
+- **`grep_files`:** search file contents under a directory for a literal string or a regular expression. The walk reuses the existing `path_utils` listing, `top_only`, and `dirs_to_exclude` behaviour. Optional `file_patterns` and `match_type` limit the search through `find_files`. Binary files and files that cannot be decoded as UTF-8 are skipped. The default result is a list of dictionaries with `path`, `line_number`, and `line`. `files_only=True` returns the matching paths.
+
+#### **Release** (adding; 3.16.0)
+
+- **Version:** release **3.16.0** recorded in **`pyproject.toml`**, **`filewise/__init__.py`**, **`recipe/meta.yaml`**, and **`README.md`**. The conda build number is **0**. This is a minor bump: `grep_files` is new public functionality, and existing `path_utils` callers stay compatible.
+
+---
+
 ## [3.15.5] - 2026-12-13
 
 ### Changed (3.15.5)
